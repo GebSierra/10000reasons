@@ -3568,6 +3568,7 @@ CAST = true;
 // ================= POST =================
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
+let gtaoPass = null;
 if (Q.ao) {
   const gtao = new GTAOPass(scene, camera, innerWidth, innerHeight);
   gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1.0, scale: 1.0, samples: 16 });
@@ -3581,7 +3582,7 @@ if (Q.ao) {
       if (o.isPoints || o.isLine || o.isSprite || (m && !Array.isArray(m) && (m.blending === THREE.AdditiveBlending || (m.transparent && m.depthWrite === false)))) o.visible = false;
     });
   };
-  composer.addPass(gtao);
+  composer.addPass(gtao); gtaoPass = gtao;
 }
 composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), Q.bloom, 0.55, 0.85));
 composer.addPass(new OutputPass());
@@ -3956,11 +3957,25 @@ let eddyMixer = null, eddy = null;
   addFixture(ex + 0.6, 2.5, ez + 0.6, { intensity: 6, distance: 6, room: 'storage' });
 }
 
+// ---------- adaptive quality: a slow computer steps down until it holds a smooth frame rate
+// (step 1: drop ambient occlusion, step 2: render at 1x, step 3: render at 0.75x and drop shadow updates)
+let slowSecs = 0, tier = 0;
+function adapt(f) {
+  if (P.get('q') === 'high' || tier >= 3) return;
+  slowSecs = f < 40 ? slowSecs + 1 : 0;
+  if (slowSecs < 2) return;
+  slowSecs = 0; tier++;
+  if (tier === 1 && gtaoPass) gtaoPass.enabled = false;
+  else if (tier === 1) tier++;
+  if (tier === 2) { renderer.setPixelRatio(1); composer.setPixelRatio(1); fit(); }
+  if (tier === 3) { renderer.setPixelRatio(0.75); composer.setPixelRatio(0.75); fit(); renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true; }
+}
+
 document.getElementById('loading').remove();
 let last = performance.now(), fpsN = 0, fpsT = last;
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  fpsN++; if (now - fpsT > 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; }
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  fpsN++; if (now - fpsT > 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; adapt(fps); }
   animatePartitions(dt);
   if (eddyMixer) eddyMixer.update(dt);
   if (eddy) eddy.visible = !DOLL.on;   // only seen by walking into the room
